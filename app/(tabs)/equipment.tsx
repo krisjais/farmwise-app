@@ -11,10 +11,11 @@ import { ProvenanceTag } from "@/components/ProvenanceTag";
 import { MobileAppHeader } from "@/components/MobileAppHeader";
 import { MobileSectionBanner } from "@/components/MobileSectionBanner";
 import { RentalFieldMap } from "@/components/RentalFieldMap";
+import { GuidanceTarget } from "@/components/AgentGuidanceContext";
 import { rentalText } from "@/i18n/rentalText";
 import { bookingTrackingLinks } from "@/types/tracking";
 import { formatINR } from "@/utils/format";
-import { rentalLocalDate, transportLabels, transportVehicles, type RentalAction, type RentalAsset, type RentalBooking, type RentalQuote, type TransportMode, type TransportPolicy, type TransportVehicle } from "@/types/rentals";
+import { rentalLocalDate, transportLabels, transportVehicles, type Coordinates, type RentalAction, type RentalAsset, type RentalBooking, type RentalQuote, type TransportMode, type TransportPolicy, type TransportVehicle } from "@/types/rentals";
 
 const CATEGORIES = [
   { id: "all", label: "All" }, { id: "tractor", label: "Tractors" },
@@ -238,13 +239,13 @@ function EquipmentLocationEditor({ asset, onDone }: { asset: RentalAsset; onDone
   </View>;
 }
 
-type EquipmentParams = { view?: string; category?: string; radiusKm?: string; startDate?: string; endDate?: string; transportMode?: string; planId?: string; replaceLineId?: string };
+type EquipmentParams = { market?: string; view?: string; category?: string; radiusKm?: string; startDate?: string; endDate?: string; transportMode?: string; planId?: string; replaceLineId?: string };
 
 export default function EquipmentScreen() {
   const params = useLocalSearchParams<EquipmentParams>();
   const fieldId = useAppStore((store) => store.activeFieldId);
   const userId = useAppStore((store) => store.user?.id);
-  const key = [userId, fieldId, params.view, params.category, params.radiusKm, params.startDate, params.endDate, params.transportMode, params.planId, params.replaceLineId].join("|");
+  const key = [userId, fieldId, params.market, params.view, params.category, params.radiusKm, params.startDate, params.endDate, params.transportMode, params.planId, params.replaceLineId].join("|");
   return <EquipmentWorkspace key={key} params={params} />;
 }
 
@@ -271,10 +272,30 @@ function EquipmentWorkspace({ params }: { params: EquipmentParams }) {
   const [locationId, setLocationId] = useState<string | null>(null);
   const [newListing, setNewListing] = useState(false);
   const [bookingBusy, setBookingBusy] = useState<string | null>(null);
+  const [market, setMarket] = useState<"rent" | "buy" | "sell">(
+    params.market === "buy" || params.market === "sell" ? params.market : "rent"
+  );
+  const [saleTitle, setSaleTitle] = useState("");
+  const [salePrice, setSalePrice] = useState("");
+  const [saleVillage, setSaleVillage] = useState("");
+  const [saleDescription, setSaleDescription] = useState("");
+  const [saleCategory, setSaleCategory] = useState("tractor");
+  const [saleCondition, setSaleCondition] = useState<"new" | "like_new" | "good" | "fair" | "needs_repair">("good");
+  const [saleError, setSaleError] = useState("");
+  const [saleBusy, setSaleBusy] = useState(false);
+  const [offerId, setOfferId] = useState<string | null>(null);
+  const [offerPrice, setOfferPrice] = useState("");
   const owner = user?.roles.includes("owner");
   const fields = useQuery({ queryKey: ["fields", user?.id], enabled: Boolean(user),
     queryFn: ({ signal }) => farmwiseApi.getFields(signal).then((body) => body.fields) });
   const field = fields.data?.find((item) => item.id === activeFieldId) ?? fields.data?.[0];
+  const saleVillages = useQuery({ queryKey: ["sale-villages"], enabled: market === "sell",
+    queryFn: ({ signal }) => farmwiseApi.searchLocations(undefined, signal) });
+  const effectiveSaleVillage = saleVillage || field?.villageCode || "548101";
+  const sales = useQuery({ queryKey: ["sales", user?.id, field?.id, radiusKm], enabled: market === "buy" && Boolean(field),
+    queryFn: ({ signal }) => farmwiseApi.getSaleListings(field!.id, Number(radiusKm), signal) });
+  const mySales = useQuery({ queryKey: ["my-sales", user?.id], enabled: Boolean(user) && market === "sell",
+    queryFn: ({ signal }) => farmwiseApi.mySaleListings(signal) });
 
   const assetsQuery = useQuery({
     queryKey: ["assets", user?.id, category, field?.id, field?.version, radiusKm, filterMode],
@@ -352,17 +373,156 @@ function EquipmentWorkspace({ params }: { params: EquipmentParams }) {
     <View style={styles.container}>
       <MobileAppHeader rentalCount={rawAssets.length} />
       <ScrollView contentContainerStyle={styles.scroll}>
-        <MobileSectionBanner eyebrow="Community rentals" title={tr("nearby")}
+        <MobileSectionBanner eyebrow="FarmWise marketplace" title={market === "rent" ? tr("nearby") : market === "buy" ? "Equipment for sale near your farm" : "Sell your equipment"}
           subtitle="Search from your saved farmland pin and review the full quote before sending a request." variant="rentals">
           <View style={styles.catRow}>
+            <Chip label="Rent" chosen={market === "rent"} onPress={() => setMarket("rent")} />
+            <Chip label="Buy" chosen={market === "buy"} onPress={() => setMarket("buy")} />
+            <Chip label="Sell" chosen={market === "sell"} onPress={() => setMarket("sell")} />
+          </View>
+          {market === "rent" && <View style={styles.catRow}>
             <Chip label={tr("list")} chosen={view === "list"} onPress={() => setView("list")} />
             <Chip label={tr("map")} chosen={view === "map"} onPress={() => setView("map")} />
             <Chip label="Bookings" chosen={view === "bookings"} onPress={() => setView("bookings")} />
             {owner && <Chip label="Owner transport" chosen={view === "transport"} onPress={() => setView("transport")} />}
-          </View>
+          </View>}
         </MobileSectionBanner>
 
-        {browsing && <>
+        {market === "rent" && <View style={styles.catRow}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Buy used equipment" style={[styles.catPill, { flex: 1, alignItems: "center" }]} onPress={() => setMarket("buy")}><Text style={styles.catText}>Buy equipment</Text></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Sell your equipment" style={[styles.bookBtn, { flex: 1 }]} onPress={() => setMarket("sell")}><Text style={[styles.bookText, { textAlign: "center" }]}>＋ Sell equipment</Text></Pressable>
+        </View>}
+
+        {market === "buy" && <>
+          <View style={styles.catRow}>
+            <Text style={[styles.catText, { flex: 1 }]}>{tr("farmPin")} · {radiusKm} km</Text>
+            <Chip label="+ Sell equipment" onPress={() => setMarket("sell")} />
+          </View>
+          {sales.isLoading && <ActivityIndicator color="#007A6E" />}
+          {sales.error && <Text accessibilityRole="alert" style={styles.locText}>{tr("failed")}</Text>}
+          {sales.data?.listings.length === 0 && (
+            <View style={[styles.card, styles.cardBody]}>
+              <Text style={styles.locText}>No used equipment for sale within {radiusKm} km yet.</Text>
+              <Chip label="Post equipment for sale" onPress={() => setMarket("sell")} />
+            </View>
+          )}
+          {sales.data?.listings.map((listing) => <View key={listing.id} style={[styles.card, styles.cardBody]}>
+            <Text style={styles.title}>{listing.title}</Text><Text style={styles.price}>{formatINR(listing.pricePaise)}</Text>
+            <Text style={styles.locText}>{listing.condition.replaceAll("_", " ")} · {listing.villageName}</Text>
+            <Text style={styles.locText}>{listing.distanceKm == null ? tr("distanceUnknown") : `${listing.distanceKm} ${tr("straight")}`}</Text>
+            <Text style={styles.locText}>{listing.negotiable ? "Negotiable" : "Fixed price"} · {listing.transportModes.join(", ")}</Text>
+            <Text style={styles.locText}>{listing.description}</Text>
+            {offerId === listing.id && <TextInput accessibilityLabel="Offer price in rupees" keyboardType="decimal-pad" placeholder="Your offer (₹)" value={offerPrice} onChangeText={setOfferPrice} style={styles.search} />}
+            <Pressable accessibilityRole="button" style={styles.bookBtn} onPress={async () => {
+              if (offerId !== listing.id) { setOfferId(listing.id); setOfferPrice(String(listing.pricePaise / 100)); return; }
+              try { await farmwiseApi.makeSaleOffer(listing.id, Math.round(Number(offerPrice) * 100)); setOfferId(null); Alert.alert("Offer sent", "The seller can respond in the marketplace."); }
+              catch (err) { Alert.alert("Offer not sent", err instanceof Error ? err.message : tr("failed")); }
+            }}>
+              <Text style={styles.bookText}>{offerId === listing.id ? "Send offer" : "Make an offer"}</Text>
+            </Pressable>
+          </View>)}
+        </>}
+
+        {market === "sell" && <>
+          <View style={[styles.card, styles.cardBody]}>
+            <Text style={styles.title}>Post Equipment for Sale</Text>
+            <TextInput accessibilityLabel="Equipment name" placeholder="Equipment name (min 3 characters)" value={saleTitle} onChangeText={setSaleTitle} style={styles.search} />
+            <Text style={styles.catText}>Category</Text>
+            <View style={styles.catRow}>
+              {(["tractor", "pump", "pipes", "generator", "rotavator", "sprayer", "other"] as const).map((cat) => (
+                <Chip key={cat} label={cat} chosen={saleCategory === cat} onPress={() => setSaleCategory(cat)} />
+              ))}
+            </View>
+            <Text style={styles.catText}>Condition</Text>
+            <View style={styles.catRow}>
+              {(["new", "like_new", "good", "fair", "needs_repair"] as const).map((cond) => (
+                <Chip key={cond} label={cond.replace("_", " ")} chosen={saleCondition === cond} onPress={() => setSaleCondition(cond)} />
+              ))}
+            </View>
+            <TextInput accessibilityLabel="Price in rupees" keyboardType="decimal-pad" placeholder="Expected price (₹)" value={salePrice} onChangeText={setSalePrice} style={styles.search} />
+            <Text style={styles.catText}>Pickup Village (default: your active farm)</Text>
+            <View style={styles.catRow}>
+              {(saleVillages.data?.villages ?? [
+                { villageCode: "548101", nameEn: "Phulambri" },
+                { villageCode: "549458", nameEn: "Bidkin" },
+                { villageCode: "548201", nameEn: "Pimpri Raja" },
+                { villageCode: "548401", nameEn: "Lasur Station" },
+                { villageCode: "548501", nameEn: "Karmad" },
+              ]).map((v) => (
+                <Chip key={v.villageCode} label={v.nameEn} chosen={effectiveSaleVillage === v.villageCode} onPress={() => setSaleVillage(v.villageCode)} />
+              ))}
+            </View>
+            <TextInput accessibilityLabel="Description" placeholder="Condition, model/year & hours used (min 10 chars)" value={saleDescription} onChangeText={setSaleDescription} multiline style={styles.search} />
+            {saleError !== "" && <Text accessibilityRole="alert" style={{ color: "#B91C1C", fontSize: 12 }}>{saleError}</Text>}
+            <Pressable
+              accessibilityRole="button"
+              disabled={saleBusy}
+              style={[styles.bookBtn, saleBusy && { opacity: 0.6 }]}
+              onPress={async () => {
+                setSaleError("");
+                if (saleTitle.trim().length < 3) { setSaleError("Enter an equipment name (at least 3 characters)."); return; }
+                if (!Number.isFinite(Number(salePrice)) || Number(salePrice) <= 0) { setSaleError("Enter a valid expected price in rupees."); return; }
+                if (saleDescription.trim().length < 10) { setSaleError("Describe condition & usage in at least 10 characters."); return; }
+                setSaleBusy(true);
+                try {
+                  await farmwiseApi.createSaleListing({
+                    title: saleTitle.trim(),
+                    category: saleCategory,
+                    condition: saleCondition,
+                    description: saleDescription.trim(),
+                    pricePaise: Math.round(Number(salePrice) * 100),
+                    negotiable: true,
+                    villageCode: effectiveSaleVillage,
+                    transportModes: ["self_pickup"],
+                  });
+                  setSaleTitle("");
+                  setSalePrice("");
+                  setSaleDescription("");
+                  await Promise.all([mySales.refetch(), sales.refetch()]);
+                  Alert.alert("Listing published", "Your listing is now under My Listings below and visible to nearby buyers.");
+                } catch (err) {
+                  const msg = err instanceof Error ? err.message : tr("failed");
+                  setSaleError(msg);
+                } finally {
+                  setSaleBusy(false);
+                }
+              }}
+            >
+              <Text style={[styles.bookText, { textAlign: "center" }]}>{saleBusy ? "Publishing..." : "Publish sale listing"}</Text>
+            </Pressable>
+          </View>
+
+          <Text style={styles.catText}>My Sale Listings ({mySales.data?.listings.length ?? 0})</Text>
+          {mySales.isLoading && <ActivityIndicator color="#007A6E" />}
+          {mySales.isSuccess && (mySales.data?.listings.length ?? 0) === 0 && (
+            <View style={[styles.card, styles.cardBody]}>
+              <Text style={styles.locText}>You have not posted any equipment for sale yet.</Text>
+            </View>
+          )}
+          {mySales.data?.listings.map((listing) => (
+            <View key={listing.id} style={[styles.card, styles.cardBody]}>
+              <View style={styles.badgeRow}>
+                <Text style={styles.title}>{listing.title}</Text>
+                <Text style={styles.distBadge}>{listing.saleStatus}</Text>
+              </View>
+              {listing.sale?.pricePaise != null && (
+                <Text style={styles.price}>{formatINR(listing.sale.pricePaise)}</Text>
+              )}
+              <Text style={styles.locText}>{listing.villageName ?? listing.villageCode} · {listing.category}</Text>
+              {listing.saleStatus === "published" && (
+                <Chip
+                  label="Mark sold"
+                  onPress={async () => {
+                    await farmwiseApi.updateSaleListing(listing.id, { action: "sold", termsVersion: listing.termsVersion });
+                    await Promise.all([mySales.refetch(), sales.refetch()]);
+                  }}
+                />
+              )}
+            </View>
+          ))}
+        </>}
+
+        {market === "rent" && browsing && <>
           <Text style={styles.catText}>{tr("farmPin")}{field ? ` · ${field.name}` : ""}</Text>
           {!fields.isFetching && !field?.hasSavedPin && <View style={[styles.card, styles.cardBody]}>
             <Text style={styles.locText}>{tr("pinHelp")}</Text>
@@ -376,33 +536,40 @@ function EquipmentWorkspace({ params }: { params: EquipmentParams }) {
             <Chip label={tr("any")} chosen={!filterMode} onPress={() => setFilterMode("")} />
             {MODES.map(([item]) => <Chip key={item} label={tr(item)} chosen={filterMode === item} onPress={() => setFilterMode(item)} />)}
           </View>
+          <GuidanceTarget id="rental_filters">
+            {origin ? (
+              <View style={styles.catRow}>
+                <Chip label={tr("under5Km")} chosen={radiusKm === "5"} onPress={() => setRadiusKm("5")} />
+                <Chip label={tr("under10Km")} chosen={radiusKm === "10"} onPress={() => setRadiusKm("10")} />
+              </View>
+            ) : <View />}
+          </GuidanceTarget>
           {assetsQuery.isFetching && <ActivityIndicator color="#007A6E" />}
           {assetsQuery.error && <Text accessibilityRole="alert" style={styles.locText}>{tr("failed")}</Text>}
-          {origin && <Text style={styles.catText}>{tr("results")} · {radiusKm} km</Text>}
+          {origin && <Text style={styles.catText}>{tr("results")} · {radiusKm === "5" ? tr("under5Km") : tr("under10Km")}</Text>}
           {assetsQuery.isSuccess && !rawAssets.length && <Text style={styles.locText}>{tr("noResults")}</Text>}
-          {origin && assetsQuery.isSuccess && rawAssets.length < 3 && Number(radiusKm) < 50 && (
-            <View style={[styles.card, styles.cardBody, { backgroundColor: "#ECFAD9", borderColor: "#C7EE94" }]}>
-              <Text style={[styles.catText, { color: "#062756" }]}>{tr("expand")} (currently showing {radiusKm} km)</Text>
-              <View style={styles.catRow}>
-                {RADII.filter((item) => Number(item) > Number(radiusKm)).map((item) => (
-                  <Chip key={item} label={`${item} km`} onPress={() => setRadiusKm(item)} />
-                ))}
-              </View>
-            </View>
-          )}
 
-          {view === "map" && origin && <>
-            <RentalFieldMap origin={origin} radiusKm={Number(radiusKm)} assets={rawAssets} onSelect={(asset) => setMapSelectedId(asset.id)}
-              selectedId={mapSelectedId ?? undefined} path={route.data?.road?.path} label={tr("farmPin")} recenterLabel={tr("center")} />
-            <Text style={styles.locText}>{tr("mapHelp")}</Text>
-            {mapAsset && <View style={[styles.card, styles.cardBody]}>
-              <EquipmentSummary asset={mapAsset} />
-              {(route.isError || (route.isSuccess && !route.data.road)) && <Text style={styles.locText}>{tr("routeNone")}</Text>}
-              <Chip label={tr("details")} onPress={() => openQuote(mapAsset)} />
-            </View>}
-            {rawAssets.map((asset) => <Chip key={asset.id} label={asset.title} chosen={mapSelectedId === asset.id} onPress={() => setMapSelectedId(asset.id)} />)}
-          </>}
-          {(view === "list" || !origin) && rawAssets.map((asset, index) => (
+          {view === "map" && (() => {
+            const mapOrigin: Coordinates = origin ?? (field?.village?.centroid ? [field.village.centroid.lon, field.village.centroid.lat] : [75.34, 19.88]);
+            return <>
+              {!origin && (
+                <Text style={styles.locText}>Showing approximate village area. Tap &quot;Set farm location&quot; above to save your exact field pin.</Text>
+              )}
+              <RentalFieldMap origin={mapOrigin} radiusKm={Number(radiusKm)} assets={rawAssets} onSelect={(asset) => setMapSelectedId(asset.id)}
+                selectedId={mapSelectedId ?? undefined} path={route.data?.road?.path} label={tr("farmPin")} recenterLabel={tr("center")} />
+              <Text style={styles.locText}>{tr("mapHelp")}</Text>
+              {mapAsset && <View style={[styles.card, styles.cardBody]}>
+                <EquipmentSummary asset={mapAsset} />
+                {(route.isError || (route.isSuccess && !route.data.road)) && <Text style={styles.locText}>{tr("routeNone")}</Text>}
+                <Chip label={tr("details")} onPress={() => openQuote(mapAsset)} />
+              </View>}
+              {rawAssets.map((asset) => <Chip key={asset.id} label={asset.title} chosen={mapSelectedId === asset.id} onPress={() => setMapSelectedId(asset.id)} />)}
+            </>;
+          })()}
+          {view === "list" && (
+            <GuidanceTarget id="rental_listings">
+              <View style={{ gap: 12 }}>
+                {rawAssets.map((asset, index) => (
             <Animated.View key={asset.id} entering={reduced ? undefined : FadeInDown.duration(280).delay(index * 40)} style={styles.card}>
               <View style={styles.photoWrap}>
                 <Image source={asset.category === "tractor" ? require("../../assets/images/equip-tractor.jpg") : require("../../assets/images/equip_pump.jpg")} style={styles.photo} resizeMode="cover" />
@@ -415,10 +582,13 @@ function EquipmentWorkspace({ params }: { params: EquipmentParams }) {
                 <Pressable accessibilityRole="button" onPress={() => { setMapSelectedId(asset.id); openQuote(asset); }} style={styles.bookBtn}><Text style={styles.bookText}>{tr("details")}</Text></Pressable>
               </View>
             </Animated.View>
-          ))}
+                ))}
+              </View>
+            </GuidanceTarget>
+          )}
         </>}
 
-        {view === "bookings" && <>
+        {market === "rent" && view === "bookings" && <>
           {bookings.isPending && <ActivityIndicator color="#007A6E" />}
           {bookings.error && <Text accessibilityRole="alert" style={styles.locText}>{bookings.error.message}</Text>}
           {bookings.data?.bookings.length === 0 && <Text style={styles.locText}>No rental bookings yet.</Text>}
@@ -464,7 +634,7 @@ function EquipmentWorkspace({ params }: { params: EquipmentParams }) {
           })}
         </>}
 
-        {view === "transport" && owner && <>
+        {market === "rent" && view === "transport" && owner && <>
           <Chip label={newListing ? "Close new listing" : "Add equipment"} chosen={newListing} onPress={() => setNewListing((open) => !open)} />
           {newListing && <View style={styles.card}><NewListing onDone={() => {
             setNewListing(false);

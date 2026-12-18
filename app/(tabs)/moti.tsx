@@ -13,13 +13,14 @@ import {
 import { useLocalSearchParams, useRouter } from "expo-router";
 import * as Speech from "expo-speech";
 import { useQuery } from "@tanstack/react-query";
-import { RotateCcw, Send, Volume2, VolumeX } from "lucide-react-native";
+import { RotateCcw, Send, Volume2, VolumeX, Mic, MicOff, Sparkles, Square } from "lucide-react-native";
 import { TRANSLATIONS } from "@/i18n/translations";
 import { useAppStore } from "@/stores/useAppStore";
 import { farmwiseApi } from "@/services/api";
 import { MotiMascot } from "@/components/MotiMascot";
 import { MobileAppHeader } from "@/components/MobileAppHeader";
-import type { AssistantTurnResponse, FieldSummary } from "@/types/api";
+import { useAgentGuidance } from "@/components/AgentGuidanceContext";
+import type { AgentAction, AssistantTurnResponse, FieldSummary } from "@/types/api";
 
 interface MessageItem {
   id: string;
@@ -28,6 +29,7 @@ interface MessageItem {
   providerMode?: "gemini" | "rule_based";
   citations?: { sourceId: string; label: string; sourceName: string }[];
   action?: AssistantTurnResponse["action"];
+  agentActions?: AgentAction[];
 }
 
 const SUGGESTED_QUESTIONS = [
@@ -36,6 +38,24 @@ const SUGGESTED_QUESTIONS = [
   "Meri mitti ka pH kya hai?",
   "Mere aas-paas tractor ya pump mil sakta hai?",
 ];
+
+const AGENT_SUGGESTIONS = [
+  "Mujhe mitti test karwani hai",
+  "Mere khet ke 10 km andar tractor dikhao",
+  "Soybean aur cotton ka compare karo",
+  "Hindi mein badlo",
+];
+
+type WebSpeechRecognition = {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onerror: ((e: { error?: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+};
 
 export default function MotiScreen() {
   const { reportId } = useLocalSearchParams<{ reportId?: string }>();
@@ -53,15 +73,26 @@ function MotiConversation({ activeField, reportId }: { activeField?: FieldSummar
   const router = useRouter();
   const { locale } = useAppStore();
   const t = TRANSLATIONS[locale].moti;
+  const {
+    interactionMode,
+    setInteractionMode,
+    voiceState,
+    setVoiceState,
+    executeAgentActions,
+    stopGuidance,
+  } = useAgentGuidance();
 
   const [messages, setMessages] = useState<MessageItem[]>([]);
   const [conversationId, setConversationId] = useState<string | undefined>(undefined);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const [listening, setListening] = useState(false);
+  const [voiceNote, setVoiceNote] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const nextLocalMessage = useRef(0);
+  const recognitionRef = useRef<WebSpeechRecognition | null>(null);
   const targetFieldId = activeField?.id ?? null;
 
   useEffect(() => {
@@ -83,10 +114,14 @@ function MotiConversation({ activeField, reportId }: { activeField?: FieldSummar
     const q = (textOverride ?? input).trim();
     if (!q || !targetFieldId || sending) return;
     setErrorMsg(null);
+    setVoiceNote(null);
     setInput("");
     const userMsg: MessageItem = { id: `local-u-${nextLocalMessage.current++}`, role: "user", text: q };
     setMessages((prev) => [...prev, userMsg]);
     setSending(true);
+    if (interactionMode === "agent") {
+      setVoiceState("processing");
+    }
 
     try {
       const res = await farmwiseApi.askMoti({
@@ -95,8 +130,10 @@ function MotiConversation({ activeField, reportId }: { activeField?: FieldSummar
         fieldId: targetFieldId,
         reportId: reportId || undefined,
         conversationId,
+        interactionMode,
       });
       setConversationId(res.conversationId);
+      const actions = Array.isArray(res.turn.agentActions) ? res.turn.agentActions : [];
       setMessages((prev) => [
         ...prev,
         {
@@ -106,13 +143,80 @@ function MotiConversation({ activeField, reportId }: { activeField?: FieldSummar
           providerMode: res.turn.providerMode,
           citations: res.turn.citations,
           action: res.turn.action,
+          agentActions: actions,
         },
       ]);
+      if (interactionMode === "agent" && actions.length > 0) {
+        await executeAgentActions(actions, targetFieldId);
+      } else {
+        setVoiceState("idle");
+      }
     } catch (err) {
+      setVoiceState("idle");
       setErrorMsg(err instanceof Error ? err.message : "MOTI is temporarily unavailable.");
     } finally {
       setSending(false);
     }
+  };
+
+  const togglePushToTalk = () => {
+    if (listening && recognitionRef.current) {
+      recognitionRef.current.stop();
+      setListening(false);
+      setVoiceState("idle");
+      return;
+    }
+
+    if (Platform.OS === "web" && typeof window !== "undefined") {
+      const w = window as unknown as {
+        SpeechRecognition?: new () => WebSpeechRecognition;
+        webkitSpeechRecognition?: new () => WebSpeechRecognition;
+      };
+      const SpeechRec = w.SpeechRecognition ?? w.webkitSpeechRecognition;
+      if (SpeechRec) {
+        const rec = new SpeechRec();
+        rec.lang = locale;
+        rec.continuous = false;
+        rec.interimResults = false;
+        rec.onresult = (evt) => {
+          const transcript = evt.results?.[0]?.[0]?.transcript?.trim();
+          setListening(false);
+          if (transcript) {
+            if (interactionMode === "agent") {
+              void sendMessage(transcript);
+            } else {
+              setInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
+              setVoiceState("idle");
+            }
+          } else {
+            setVoiceState("idle");
+          }
+        };
+        rec.onerror = (evt) => {
+          setListening(false);
+          setVoiceState("idle");
+          setVoiceNote(
+            evt.error === "not-allowed"
+              ? "Microphone permission denied. Use text commands below."
+              : "Could not hear clearly. Please type or tap mic again."
+          );
+        };
+        rec.onend = () => {
+          setListening(false);
+          setVoiceState((prev) => (prev === "listening" ? "idle" : prev));
+        };
+        recognitionRef.current = rec;
+        setVoiceNote(null);
+        setListening(true);
+        setVoiceState("listening");
+        rec.start();
+        return;
+      }
+    }
+
+    setVoiceNote(
+      "Voice recognition requires Chrome/Web Speech or a dev-client build. On Expo Go you can type any Hinglish, Hindi, or Marathi command below and MOTI will still speak responses aloud."
+    );
   };
 
   function openRentalAction(href: string) {
@@ -146,8 +250,9 @@ function MotiConversation({ activeField, reportId }: { activeField?: FieldSummar
     }
     Speech.stop();
     setSpeakingId(msg.id);
+    const spokenLang = /[\u0900-\u097F]/.test(msg.text) ? "hi-IN" : locale;
     Speech.speak(msg.text, {
-      language: locale,
+      language: spokenLang,
       onDone: () => setSpeakingId(null),
       onError: () => setSpeakingId(null),
     });
@@ -176,6 +281,7 @@ function MotiConversation({ activeField, reportId }: { activeField?: FieldSummar
           </View>
           <Pressable
             onPress={() => {
+              stopGuidance();
               setMessages([]);
               setConversationId(undefined);
             }}
@@ -186,12 +292,50 @@ function MotiConversation({ activeField, reportId }: { activeField?: FieldSummar
           </Pressable>
         </View>
 
+        <View style={styles.modeRow}>
+          <View style={styles.modePill}>
+            <Pressable
+              onPress={() => setInteractionMode("assistant")}
+              style={[styles.modeTab, interactionMode === "assistant" && styles.modeTabActive]}
+            >
+              <Text style={[styles.modeTabText, interactionMode === "assistant" && styles.modeTabTextActive]}>
+                Assistant
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => setInteractionMode("agent")}
+              style={[styles.modeTab, interactionMode === "agent" && styles.modeTabActiveAgent]}
+            >
+              <Sparkles size={13} color={interactionMode === "agent" ? "#FFFFFF" : "#007A6E"} />
+              <Text style={[styles.modeTabText, interactionMode === "agent" && styles.modeTabTextActive]}>
+                Agent Mode
+              </Text>
+            </Pressable>
+          </View>
+          {voiceState !== "idle" && (
+            <Pressable onPress={stopGuidance} style={styles.stateStopPill}>
+              <Square size={12} color="#B91C1C" />
+              <Text style={styles.stateStopText}>{voiceState.toUpperCase()} · Stop</Text>
+            </Pressable>
+          )}
+        </View>
+
+        {voiceNote && (
+          <View style={styles.voiceNoteBar}>
+            <Text style={styles.voiceNoteText}>{voiceNote}</Text>
+          </View>
+        )}
+
         <ScrollView contentContainerStyle={styles.chatScroll} keyboardShouldPersistTaps="handled">
           {messages.length === 0 && (
             <View style={styles.emptyBox}>
-              <Text style={styles.emptyTitle}>{t.ruleBasedNote}</Text>
+              <Text style={styles.emptyTitle}>
+                {interactionMode === "agent"
+                  ? "Agent Mode ready: ask MOTI to open soil testing labs, find 10 km tractors, switch language, or guide your screens."
+                  : t.ruleBasedNote}
+              </Text>
               <View style={styles.chipWrap}>
-                {SUGGESTED_QUESTIONS.map((q) => (
+                {(interactionMode === "agent" ? AGENT_SUGGESTIONS : SUGGESTED_QUESTIONS).map((q) => (
                   <Pressable key={q} onPress={() => sendMessage(q)} style={styles.chip}>
                     <Text style={styles.chipText}>{q}</Text>
                   </Pressable>
@@ -205,8 +349,19 @@ function MotiConversation({ activeField, reportId }: { activeField?: FieldSummar
             return (
               <View key={m.id} style={[styles.bubble, isUser ? styles.userBubble : styles.botBubble]}>
                 <Text style={[styles.bubbleText, isUser && { color: "#FFFFFF" }]}>{m.text}</Text>
-                {m.action && /^\/(rentals|bookings)(\?|\/|$)/.test(m.action.href) && (
-                  <Pressable accessibilityRole="link" onPress={() => openRentalAction(m.action!.href)} style={styles.chip}>
+                {m.action && (
+                  <Pressable
+                    accessibilityRole="link"
+                    onPress={() => {
+                      if (/^\/(rentals|bookings)(\?|\/|$)/.test(m.action!.href)) openRentalAction(m.action!.href);
+                      else if (m.action!.href.startsWith("/compare")) router.push("/crops");
+                      else if (m.action!.href.startsWith("/budget")) router.push("/budget");
+                      else if (m.action!.href.startsWith("/dashboard#hourly-forecast")) router.push("/weather");
+                      else if (m.action!.href.includes("soil")) router.push("/soil");
+                      else router.push("/(tabs)/farm");
+                    }}
+                    style={styles.chip}
+                  >
                     <Text style={{ color: "#007A6E", fontWeight: "700" }}>{m.action.label}</Text>
                   </Pressable>
                 )}
@@ -239,10 +394,17 @@ function MotiConversation({ activeField, reportId }: { activeField?: FieldSummar
         </ScrollView>
 
         <View style={styles.inputRow}>
+          <Pressable
+            onPress={togglePushToTalk}
+            accessibilityLabel="Push to talk voice command"
+            style={[styles.micBtn, listening && styles.micBtnActive]}
+          >
+            {listening ? <MicOff size={18} color="#FFFFFF" /> : <Mic size={18} color="#007A6E" />}
+          </Pressable>
           <TextInput
             value={input}
             onChangeText={setInput}
-            placeholder={t.placeholder}
+            placeholder={interactionMode === "agent" ? "Command MOTI (Hindi, Marathi, Hinglish)..." : t.placeholder}
             placeholderTextColor="#5C728A"
             style={styles.input}
             multiline
@@ -320,5 +482,84 @@ const styles = StyleSheet.create({
     backgroundColor: "#007A6E",
     justifyContent: "center",
     alignItems: "center",
+  },
+  micBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: "#ECFAD9",
+    borderWidth: 1,
+    borderColor: "#C7EE94",
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  micBtnActive: {
+    backgroundColor: "#DC2626",
+    borderColor: "#DC2626",
+  },
+  modeRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    backgroundColor: "#FFFFFF",
+    borderBottomWidth: 1,
+    borderBottomColor: "#DCE7E1",
+  },
+  modePill: {
+    flexDirection: "row",
+    backgroundColor: "#F4F8F6",
+    borderRadius: 999,
+    padding: 3,
+    gap: 4,
+  },
+  modeTab: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  modeTabActive: {
+    backgroundColor: "#062756",
+  },
+  modeTabActiveAgent: {
+    backgroundColor: "#007A6E",
+  },
+  modeTabText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#334E68",
+  },
+  modeTabTextActive: {
+    color: "#FFFFFF",
+  },
+  stateStopPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: "#FEE2E2",
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  stateStopText: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: "#B91C1C",
+  },
+  voiceNoteBar: {
+    backgroundColor: "#FEF3C7",
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: "#FDE68A",
+  },
+  voiceNoteText: {
+    fontSize: 11,
+    color: "#92400E",
+    lineHeight: 16,
   },
 });

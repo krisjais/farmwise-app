@@ -2,11 +2,14 @@ import { Platform } from "react-native";
 import Constants from "expo-constants";
 import { useAppStore } from "@/stores/useAppStore";
 import type {
+  AgentAction,
+  AgentInteractionMode,
   AssistantTurnResponse,
   FieldDashboardSnapshot,
   FieldSummary,
   LocaleCode,
   SessionUser,
+  SoilCentresResponse,
   SoilReportDoc,
   VillageMeta,
   CostLine,
@@ -144,11 +147,13 @@ export const farmwiseApi = {
   // Locations & Farms
   searchLocations: (q?: string, signal?: AbortSignal) =>
     request<{ villages: VillageMeta[] }>(`/locations${q ? `?q=${encodeURIComponent(q)}` : ""}`, { signal }),
-  resolveCoordinates: (lat: number, lon: number) =>
-    request<{ valid: boolean; village: VillageMeta }>("/locations/resolve", {
+  resolveCoordinates: async (lat: number, lon: number) => {
+    const res = await request<{ valid: boolean; candidates: VillageMeta[]; reason?: string }>("/locations/resolve", {
       method: "POST",
-      body: JSON.stringify({ lat, lon }),
-    }),
+      body: JSON.stringify({ lat, lon, mode: "pin" }),
+    });
+    return { valid: res.valid, village: res.candidates?.[0] as VillageMeta, candidates: res.candidates ?? [] };
+  },
   getFields: (signal?: AbortSignal) => request<{ fields: FieldSummary[] }>("/fields", { signal }),
   createField: (payload: Record<string, unknown>) =>
     request<{ field: FieldSummary }>("/fields", { method: "POST", body: JSON.stringify(payload) }),
@@ -222,6 +227,11 @@ export const farmwiseApi = {
     for (const [key, value] of Object.entries(params)) if (value) qs.set(key, value);
     return request<{ assets: RentalAsset[]; referenceField: { id: string; name: string; coordinates: Coordinates | null } | null }>(`/assets?${qs}`, { signal });
   },
+  getSaleListings: (fieldId: string, radiusKm = 10, signal?: AbortSignal) => request<{ listings: any[]; radiusKm: number; locationKind: string }>(`/sales?fieldId=${encodeURIComponent(fieldId)}&radiusKm=${radiusKm}`, { signal }),
+  createSaleListing: (payload: Record<string, unknown>) => request<{ listing: { id: string } }>("/sales", { method: "POST", body: JSON.stringify(payload) }),
+  mySaleListings: (signal?: AbortSignal) => request<{ listings: any[] }>("/sales/mine", { signal }),
+  updateSaleListing: (id: string, payload: Record<string, unknown>) => request<{ id: string; saleStatus: string }>(`/sales/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(payload) }),
+  makeSaleOffer: (id: string, amountPaise: number) => request<{ id: string }>(`/sales/${encodeURIComponent(id)}/offers`, { method: "POST", body: JSON.stringify({ amountPaise }) }),
   getBookings: (signal?: AbortSignal) => request<{ bookings: RentalBooking[] }>("/bookings", { signal }),
   createQuote: (assetId: string, payload: { startDate: string; endDate: string; fieldId?: string; transportMode: TransportMode }) =>
     request<{ quote: RentalQuote }>(`/assets/${encodeURIComponent(assetId)}/quote`, {
@@ -261,6 +271,13 @@ export const farmwiseApi = {
   sendTrackingPoint: (id: string, leg: TrackingLeg, point: TrackingPoint, tokenOverride?: string) =>
     request<unknown>(trackingPath(id, leg) + "/location", { method: "POST", timeoutMs: 8000, body: JSON.stringify(point), tokenOverride }),
 
+  // Soil testing centres (Find Soil Testing Centre)
+  getSoilCentres: (fieldId?: string | null, signal?: AbortSignal) =>
+    request<SoilCentresResponse>(
+      fieldId ? `/soil-centres?fieldId=${encodeURIComponent(fieldId)}` : "/soil-centres/public",
+      { signal }
+    ),
+
   // MOTI AI Assistant
   getConversations: (fieldId: string, signal?: AbortSignal) =>
     request<{ conversation: { id: string; messages: unknown[] } | null }>(
@@ -274,6 +291,7 @@ export const farmwiseApi = {
     reportId?: string;
     conversationId?: string;
     mode?: "auto" | "local_summary";
+    interactionMode?: AgentInteractionMode;
   }) =>
     request<{
       conversationId: string;
@@ -282,6 +300,8 @@ export const farmwiseApi = {
         citations: AssistantTurnResponse["citations"];
         followUpQuestion: string | null;
         action: AssistantTurnResponse["action"];
+        interactionMode?: AgentInteractionMode;
+        agentActions?: AgentAction[];
         providerMode: "gemini" | "rule_based";
       };
     }>("/assistant/ask", { method: "POST", timeoutMs: 20_000, body: JSON.stringify(payload) }),

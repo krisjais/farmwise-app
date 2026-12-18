@@ -2,13 +2,14 @@ import React, { useState } from "react";
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
-import { Camera } from "lucide-react-native";
+import { Camera, MapPin } from "lucide-react-native";
 import { TRANSLATIONS } from "@/i18n/translations";
 import { useAppStore } from "@/stores/useAppStore";
 import { farmwiseApi } from "@/services/api";
 import { ProvenanceTag } from "@/components/ProvenanceTag";
 import { MobileSectionBanner } from "@/components/MobileSectionBanner";
 import { MobileAppHeader } from "@/components/MobileAppHeader";
+import { GuidanceTarget } from "@/components/AgentGuidanceContext";
 
 const HOTSPOTS = [
   { id: "ph", label: "pH", x: "24%", y: "32%" },
@@ -112,10 +113,19 @@ export default function SoilScreen() {
           <Text style={styles.note}>No Soil Health Card uploaded for this field yet.</Text>
         )}
 
-        <Pressable onPress={() => router.push("/scanner")} style={styles.scanBtn}>
-          <Camera size={18} color="#FFFFFF" />
-          <Text style={styles.scanBtnText}>{t.scanCard}</Text>
-        </Pressable>
+        <GuidanceTarget id="soil_report_upload">
+          <Pressable onPress={() => router.push("/scanner")} style={styles.scanBtn}>
+            <Camera size={18} color="#FFFFFF" />
+            <Text style={styles.scanBtnText}>{t.scanCard}</Text>
+          </Pressable>
+        </GuidanceTarget>
+
+        <GuidanceTarget id="find_soil_centres_btn">
+          <Pressable onPress={() => router.push("/soil-centres")} style={styles.centreBtn}>
+            <MapPin size={18} color="#062756" />
+            <Text style={styles.centreBtnText}>Find Soil Testing Centre</Text>
+          </Pressable>
+        </GuidanceTarget>
       </View>
       </ScrollView>
     </View>
@@ -150,4 +160,6 @@ const styles = StyleSheet.create({
   scanBtnText: { color: "#FFFFFF", fontSize: 14, fontWeight: "700" },
   motiBtn: { backgroundColor: "#ECFAD9", borderWidth: 1, borderColor: "#C7EE94", borderRadius: 10, paddingVertical: 13, alignItems: "center" },
   motiBtnText: { color: "#3E8805", fontSize: 14, fontWeight: "700" },
+  centreBtn: { backgroundColor: "#F4F8F6", borderWidth: 1, borderColor: "#C5D8CD", borderRadius: 10, paddingVertical: 12, flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 8 },
+  centreBtnText: { color: "#062756", fontSize: 14, fontWeight: "700" },
 });

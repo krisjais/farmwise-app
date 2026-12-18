@@ -12,19 +12,22 @@ import {
 import * as Location from "expo-location";
 import Animated, { FadeInDown, useReducedMotion } from "react-native-reanimated";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Crosshair, MapPin, Plus } from "lucide-react-native";
+import { Crosshair, MapPin, Pencil, Plus } from "lucide-react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useAppStore } from "@/stores/useAppStore";
 import { farmwiseApi } from "@/services/api";
 import { MobileAppHeader } from "@/components/MobileAppHeader";
 import { MobileSectionBanner } from "@/components/MobileSectionBanner";
+import { RentalFieldMap } from "@/components/RentalFieldMap";
+import type { FieldSummary, VillageMeta } from "@/types/api";
 
-const VILLAGES = [
-  { code: "548101", label: "Phulambri · Phulambri Taluka" },
-  { code: "548301", label: "Bidkin · Paithan Taluka" },
-  { code: "548201", label: "Pimpri Raja · Aurangabad Taluka" },
-  { code: "548401", label: "Lasur Station · Gangapur Taluka" },
-  { code: "548501", label: "Karmad · Aurangabad Taluka" },
+// Offline fallback only. The live village directory is loaded from /locations.
+const FALLBACK_VILLAGES: VillageMeta[] = [
+  { villageCode: "548101", nameEn: "Phulambri", talukaNameEn: "Phulambri", districtNameEn: "Chhatrapati Sambhajinagar", districtCode: "MH-AUR", centroid: { lat: 19.95, lon: 75.30 } },
+  { villageCode: "549458", nameEn: "Bidkin", talukaNameEn: "Paithan", districtNameEn: "Chhatrapati Sambhajinagar", districtCode: "MH-AUR", centroid: { lat: 19.7045, lon: 75.3006 } },
+  { villageCode: "548201", nameEn: "Pimpri Raja", talukaNameEn: "Aurangabad", districtNameEn: "Chhatrapati Sambhajinagar", districtCode: "MH-AUR", centroid: { lat: 19.88, lon: 75.34 } },
+  { villageCode: "548102", nameEn: "Wadod Bazar", talukaNameEn: "Phulambri", districtNameEn: "Chhatrapati Sambhajinagar", districtCode: "MH-AUR", centroid: { lat: 20.08, lon: 75.42 } },
+  { villageCode: "548401", nameEn: "Lasur Station", talukaNameEn: "Gangapur", districtNameEn: "Chhatrapati Sambhajinagar", districtCode: "MH-AUR", centroid: { lat: 19.93, lon: 74.98 } },
 ];
 
 export default function MyFarmScreen() {
@@ -34,6 +37,7 @@ export default function MyFarmScreen() {
   const reduced = useReducedMotion();
   const { user, activeFieldId, setActiveFieldId } = useAppStore();
   const [showCreate, setShowCreate] = useState(add === "1");
+  const [editingField, setEditingField] = useState<FieldSummary | null>(null);
   const [name, setName] = useState("");
   const [villageCode, setVillageCode] = useState("548101");
   const [area, setArea] = useState("2");
@@ -43,11 +47,17 @@ export default function MyFarmScreen() {
   const [plannedCrop, setPlannedCrop] = useState("Soybean");
   const [gpsStatus, setGpsStatus] = useState<string | null>(null);
   const [gpsPoint, setGpsPoint] = useState<{ lat: number; lon: number } | null>(null);
+  const [villageSearch, setVillageSearch] = useState("");
 
   const fieldsQuery = useQuery({
     queryKey: ["fields", user?.id],
     enabled: Boolean(user),
     queryFn: ({ signal }) => farmwiseApi.getFields(signal).then((r) => r.fields),
+  });
+
+  const locationsQuery = useQuery({
+    queryKey: ["locations"],
+    queryFn: ({ signal }) => farmwiseApi.searchLocations(undefined, signal).then((r) => r.villages),
   });
 
   const createMutation = useMutation({
@@ -67,8 +77,13 @@ export default function MyFarmScreen() {
       }),
     onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ["fields"] });
+      qc.invalidateQueries({ queryKey: ["dashboard"] });
+      qc.invalidateQueries({ queryKey: ["assets"] });
+      qc.invalidateQueries({ queryKey: ["plans"] });
+      qc.invalidateQueries({ queryKey: ["sales"] });
       setActiveFieldId(res.field.id);
       setShowCreate(false);
+      setEditingField(null);
       setName("");
       if (add === "1") router.replace(gpsPoint ? "/(tabs)/equipment" : { pathname: "/farm-location", params: { fieldId: res.field.id } });
     },
@@ -76,6 +91,75 @@ export default function MyFarmScreen() {
       Alert.alert("Could not save farm", err instanceof Error ? err.message : "Try again.");
     },
   });
+
+  const updateMutation = useMutation({
+    mutationFn: () => {
+      if (!editingField) throw new Error("No farm selected for editing.");
+      return farmwiseApi.updateField(editingField.id, {
+        version: editingField.version,
+        name: name.trim() || editingField.name,
+        villageCode,
+        area: Number(area) || editingField.areaAcres,
+        areaUnit: "acre",
+        season,
+        waterSource: waterReliability === "rainfed_only" ? "Rainfed" : "Borewell",
+        waterReliability,
+        drainage,
+        plannedCrop: plannedCrop.trim() || null,
+        ...(gpsPoint ? { point: gpsPoint, savePin: true } : {}),
+      });
+    },
+    onSuccess: (res) => {
+      qc.invalidateQueries({ queryKey: ["fields"] });
+      qc.invalidateQueries({ queryKey: ["dashboard"] });
+      qc.invalidateQueries({ queryKey: ["assets"] });
+      qc.invalidateQueries({ queryKey: ["plans"] });
+      qc.invalidateQueries({ queryKey: ["sales"] });
+      setActiveFieldId(res.field.id);
+      setEditingField(null);
+      setShowCreate(false);
+      setGpsPoint(null);
+      setGpsStatus(null);
+      Alert.alert("Farm updated", `${res.field.name} details saved.`);
+    },
+    onError: (err) => {
+      Alert.alert("Could not update farm", err instanceof Error ? err.message : "Refresh and try again.");
+    },
+  });
+
+  const startCreate = () => {
+    setEditingField(null);
+    setShowCreate((v) => !v);
+    setName("");
+    setVillageCode("548101");
+    setArea("2");
+    setSeason("kharif");
+    setWaterReliability("uncertain");
+    setDrainage("moderate");
+    setPlannedCrop("Soybean");
+    setGpsPoint(null);
+    setGpsStatus(null);
+  };
+
+  const startEdit = (f: typeof fields[number]) => {
+    setShowCreate(true);
+    setEditingField(f);
+    setName(f.name);
+    setVillageCode(f.villageCode || "548101");
+    setArea(String(f.areaAcres ?? 2));
+    setSeason(f.season ?? "kharif");
+    setWaterReliability(
+      f.waterReliability === "reliable" || f.waterReliability === "rainfed_only"
+        ? f.waterReliability
+        : "uncertain"
+    );
+    setDrainage(
+      f.drainage === "well_drained" || f.drainage === "poor" ? f.drainage : "moderate"
+    );
+    setPlannedCrop(f.plannedCrop ?? "");
+    setGpsPoint(null);
+    setGpsStatus(null);
+  };
 
   const detectLocation = async () => {
     setGpsStatus("Requesting location permission...");
@@ -95,11 +179,23 @@ export default function MyFarmScreen() {
         setGpsStatus(`Detected ${resolved.village.nameEn}, ${resolved.village.districtNameEn}. Confirm below.`);
       }
     } catch {
-      setGpsStatus(`GPS (${lat.toFixed(3)}, ${lon.toFixed(3)}) outside pilot boundary; pick village manually.`);
+      setGpsStatus(`GPS (${lat.toFixed(3)}, ${lon.toFixed(3)}) could not be matched to a directory village; pick village manually.`);
     }
   };
 
   const fields = fieldsQuery.data ?? [];
+  const villages = locationsQuery.data && locationsQuery.data.length > 0 ? locationsQuery.data : FALLBACK_VILLAGES;
+  const filteredVillages = villages.filter((v) => {
+    const q = villageSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      v.nameEn.toLowerCase().includes(q) ||
+      v.talukaNameEn.toLowerCase().includes(q) ||
+      v.districtNameEn.toLowerCase().includes(q) ||
+      v.villageCode.includes(q)
+    );
+  });
+  const selectedVillage = villages.find((v) => v.villageCode === villageCode) ?? villages[0];
 
   return (
     <View style={styles.container}>
@@ -111,15 +207,27 @@ export default function MyFarmScreen() {
           subtitle="Switch active farms or confirm GPS vs. manual village coordinates."
           variant="farm"
         >
-          <Pressable onPress={() => setShowCreate((v) => !v)} style={styles.addBtn}>
+          <Pressable onPress={startCreate} style={styles.addBtn}>
             <Plus size={15} color="#FFFFFF" />
-            <Text style={styles.addBtnText}>{showCreate ? "Close form" : "Add new farm"}</Text>
+            <Text style={styles.addBtnText}>{showCreate && !editingField ? "Close form" : "Add new farm"}</Text>
           </Pressable>
         </MobileSectionBanner>
 
         {showCreate && (
           <Animated.View entering={reduced ? undefined : FadeInDown.duration(260)} style={styles.card}>
-            <Text style={styles.sectionTitle}>Register New Farmland</Text>
+            <View style={styles.topRow}>
+              <Text style={styles.sectionTitle}>
+                {editingField ? `Edit ${editingField.name}` : "Register New Farmland"}
+              </Text>
+              <Pressable
+                onPress={() => {
+                  setShowCreate(false);
+                  setEditingField(null);
+                }}
+              >
+                <Text style={styles.cancelLink}>Cancel</Text>
+              </Pressable>
+            </View>
             <TextInput
               value={name}
               onChangeText={setName}
@@ -146,16 +254,46 @@ export default function MyFarmScreen() {
             </Pressable>
             {gpsStatus && <Text style={styles.note}>{gpsStatus}</Text>}
 
+            <Text style={styles.label}>Pin Your Farm on Map (tap anywhere to drop pin)</Text>
+            <RentalFieldMap
+              origin={
+                gpsPoint
+                  ? [gpsPoint.lon, gpsPoint.lat]
+                  : [selectedVillage.centroid.lon, selectedVillage.centroid.lat]
+              }
+              pinCoords={gpsPoint ? [gpsPoint.lon, gpsPoint.lat] : null}
+              defaultLayer="satellite"
+              label="Tap map to set farm pin"
+              recenterLabel="Center"
+              onMapPress={async ([lon, lat]) => {
+                setGpsPoint({ lat, lon });
+                setGpsStatus(`Map pin selected: ${lat.toFixed(4)}, ${lon.toFixed(4)}`);
+                try {
+                  const resolved = await farmwiseApi.resolveCoordinates(lat, lon);
+                  if (resolved.valid && resolved.village) {
+                    setVillageCode(resolved.village.villageCode);
+                    setGpsStatus(`Pinned near ${resolved.village.nameEn}, ${resolved.village.districtNameEn} (${lat.toFixed(4)}, ${lon.toFixed(4)})`);
+                  }
+                } catch {}
+              }}
+            />
+
             <Text style={styles.label}>Confirm Village (even if away from farm)</Text>
+            <TextInput
+              value={villageSearch}
+              onChangeText={setVillageSearch}
+              placeholder="Search village, taluka or district"
+              style={styles.input}
+            />
             <View style={styles.pillWrap}>
-              {VILLAGES.map((v) => (
+              {filteredVillages.map((v) => (
                 <Pressable
-                  key={v.code}
-                  onPress={() => setVillageCode(v.code)}
-                  style={[styles.pill, villageCode === v.code && styles.pillActive]}
+                  key={v.villageCode}
+                  onPress={() => setVillageCode(v.villageCode)}
+                  style={[styles.pill, villageCode === v.villageCode && styles.pillActive]}
                 >
-                  <Text style={[styles.pillText, villageCode === v.code && styles.pillTextActive]}>
-                    {v.label.split(" · ")[0]}
+                  <Text style={[styles.pillText, villageCode === v.villageCode && styles.pillTextActive]}>
+                    {v.nameEn} · {v.talukaNameEn}
                   </Text>
                 </Pressable>
               ))}
@@ -193,14 +331,14 @@ export default function MyFarmScreen() {
             </View>
 
             <Pressable
-              onPress={() => createMutation.mutate()}
-              disabled={createMutation.isPending}
+              onPress={() => (editingField ? updateMutation.mutate() : createMutation.mutate())}
+              disabled={createMutation.isPending || updateMutation.isPending}
               style={styles.saveBtn}
             >
-              {createMutation.isPending ? (
+              {createMutation.isPending || updateMutation.isPending ? (
                 <ActivityIndicator color="#FFFFFF" />
               ) : (
-                <Text style={styles.saveBtnText}>Save Farm</Text>
+                <Text style={styles.saveBtnText}>{editingField ? "Save Farm Changes" : "Save Farm"}</Text>
               )}
             </Pressable>
           </Animated.View>
@@ -234,6 +372,26 @@ export default function MyFarmScreen() {
                 <Text style={styles.metaText}>
                   {f.areaAcres} acres · {f.season} · Water: {f.waterReliability} · Crop: {f.plannedCrop ?? "Unset"}
                 </Text>
+                <View style={styles.cardActions}>
+                  <Pressable
+                    onPress={() => startEdit(f)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Edit ${f.name}`}
+                    style={styles.editBtn}
+                  >
+                    <Pencil size={14} color="#062756" />
+                    <Text style={styles.editBtnText}>Edit farm</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => router.push({ pathname: "/farm-location", params: { fieldId: f.id } })}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Pin location for ${f.name}`}
+                    style={styles.pinBtn}
+                  >
+                    <MapPin size={14} color="#007A6E" />
+                    <Text style={styles.pinBtnText}>{f.hasSavedPin ? "Update GPS pin" : "Set farm pin"}</Text>
+                  </Pressable>
+                </View>
               </Pressable>
             </Animated.View>
           );
@@ -309,4 +467,30 @@ const styles = StyleSheet.create({
   activeBadge: { fontSize: 10, fontWeight: "800", color: "#3E8805" },
   meta: { flexDirection: "row", alignItems: "center", gap: 6 },
   metaText: { fontSize: 13, color: "#334E68" },
+  cancelLink: { fontSize: 13, fontWeight: "700", color: "#5C728A" },
+  cardActions: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 4 },
+  editBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "#F4F8F6",
+    borderWidth: 1,
+    borderColor: "#DCE7E1",
+    borderRadius: 9,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  editBtnText: { fontSize: 12, fontWeight: "700", color: "#062756" },
+  pinBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "#E0F2EF",
+    borderWidth: 1,
+    borderColor: "#B7E3DC",
+    borderRadius: 9,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  pinBtnText: { fontSize: 12, fontWeight: "700", color: "#007A6E" },
 });

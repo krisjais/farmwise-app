@@ -6,6 +6,7 @@ import { useAppStore } from "@/stores/useAppStore";
 import { farmwiseApi } from "@/services/api";
 import { MobileSectionBanner } from "@/components/MobileSectionBanner";
 import { MobileAppHeader } from "@/components/MobileAppHeader";
+import { GuidanceTarget } from "@/components/AgentGuidanceContext";
 
 const CROP_IMAGES: Record<string, any> = {
   soybean: require("../assets/images/crop-soybean.jpg"),
@@ -38,6 +39,7 @@ export default function CropsScreen() {
 
       {dashQuery.isLoading && <ActivityIndicator color="#007A6E" />}
 
+      <GuidanceTarget id="crop_comparison_cards">
       {crops.map((c, idx) => (
         <Animated.View
           key={c.cropId}
@@ -68,6 +70,7 @@ export default function CropsScreen() {
           </View>
         </Animated.View>
       ))}
+      </GuidanceTarget>
       </ScrollView>
     </View>
   );

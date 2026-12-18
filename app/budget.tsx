@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
@@ -6,6 +6,7 @@ import { useAppStore } from "@/stores/useAppStore";
 import { farmwiseApi } from "@/services/api";
 import { MobileSectionBanner } from "@/components/MobileSectionBanner";
 import { MobileAppHeader } from "@/components/MobileAppHeader";
+import { GuidanceTarget, useAgentGuidance } from "@/components/AgentGuidanceContext";
 import { calculateLocalBudget, formatINR } from "@/utils/format";
 import type { CostLine } from "@/types/api";
 
@@ -45,10 +46,23 @@ function BudgetEditor({ activeFieldId, plan, unassigned }: {
   const qc = useQueryClient();
   const router = useRouter();
   const planId = plan?.id;
+  const { prefillRequest, clearPrefill } = useAgentGuidance();
   const [yieldQ, setYieldQ] = useState(() => String(plan?.expectedSaleableQuintals ?? 20));
   const [priceRs, setPriceRs] = useState(() => String((plan?.expectedPricePerQuintalPaise ?? 200_000) / 100));
   const costLines = useMemo(() => [...(plan?.costLines ?? defaultCosts), ...unassigned], [plan?.costLines, unassigned]);
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!prefillRequest || prefillRequest.formId !== "budget_form") return;
+    const vals = prefillRequest.values;
+    if (typeof vals.expectedSaleableQuintals === "number" || typeof vals.expectedSaleableQuintals === "string") {
+      setYieldQ(String(vals.expectedSaleableQuintals));
+    }
+    if (typeof vals.expectedPricePerQuintalRupees === "number" || typeof vals.expectedPricePerQuintalRupees === "string") {
+      setPriceRs(String(vals.expectedPricePerQuintalRupees));
+    }
+    clearPrefill();
+  }, [prefillRequest, clearPrefill]);
 
   const base = useMemo(
     () =>
@@ -124,12 +138,14 @@ function BudgetEditor({ activeFieldId, plan, unassigned }: {
         variant="budget"
       />
 
-      <View style={styles.card}>
-        <Text style={styles.label}>Expected Saleable Yield (quintals)</Text>
-        <TextInput value={yieldQ} onChangeText={setYieldQ} keyboardType="numeric" style={styles.input} />
-        <Text style={styles.label}>Expected Selling Price (₹ / quintal)</Text>
-        <TextInput value={priceRs} onChangeText={setPriceRs} keyboardType="numeric" style={styles.input} />
-      </View>
+      <GuidanceTarget id="budget_assumptions">
+        <View style={styles.card}>
+          <Text style={styles.label}>Expected Saleable Yield (quintals)</Text>
+          <TextInput value={yieldQ} onChangeText={setYieldQ} keyboardType="numeric" style={styles.input} />
+          <Text style={styles.label}>Expected Selling Price (₹ / quintal)</Text>
+          <TextInput value={priceRs} onChangeText={setPriceRs} keyboardType="numeric" style={styles.input} />
+        </View>
+      </GuidanceTarget>
 
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>Cost Breakdown</Text>

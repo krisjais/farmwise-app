@@ -6,6 +6,7 @@ import { StatusBar } from "expo-status-bar";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { AgentGuidanceProvider } from "@/components/AgentGuidanceContext";
 import { useAppStore } from "@/stores/useAppStore";
 import { farmwiseApi } from "@/services/api";
 import { COLORS } from "@/theme/tokens";
@@ -78,6 +79,7 @@ function RootNavigator() {
       <Stack.Screen name="crops" />
       <Stack.Screen name="weather" />
       <Stack.Screen name="budget" />
+      <Stack.Screen name="soil-centres" />
       <Stack.Screen name="activity" />
     </Stack>
   );
@@ -89,7 +91,9 @@ export default function RootLayout() {
       <SafeAreaProvider>
         <StatusBar style="dark" />
         <QueryClientProvider client={queryClient}>
-          <RootNavigator />
+          <AgentGuidanceProvider>
+            <RootNavigator />
+          </AgentGuidanceProvider>
         </QueryClientProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>

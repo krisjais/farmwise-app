@@ -250,6 +250,74 @@ export interface SoilReportDoc {
   }>;
 }
 
+export type AgentInteractionMode = "assistant" | "agent";
+
+export interface AgentAction {
+  type:
+    | "NAVIGATE"
+    | "SCROLL_TO_SECTION"
+    | "HIGHLIGHT_COMPONENT"
+    | "OPEN_MODAL"
+    | "OPEN_REPORT"
+    | "PREFILL_FORM"
+    | "APPLY_RENTAL_FILTER"
+    | "OPEN_TRACKING"
+    | "CHANGE_LANGUAGE"
+    | "OPEN_FARM_SELECTOR"
+    | "SPEAK_RESPONSE"
+    | "REQUEST_CONFIRMATION";
+  screenId?: string;
+  sectionId?: string;
+  targetId?: string;
+  instruction?: string;
+  arrowDirection?: "up" | "down" | "left" | "right";
+  modalId?: string;
+  reportId?: string;
+  fieldId?: string;
+  formId?: string;
+  values?: Record<string, unknown>;
+  category?: string;
+  radiusKm?: string;
+  transportMode?: string;
+  view?: "list" | "map";
+  bookingId?: string;
+  leg?: "delivery" | "collection";
+  locale?: LocaleCode;
+  text?: string;
+  operation?: string;
+  targetScreenId?: string;
+  summary?: string;
+  requiresExplicitConfirm?: boolean;
+}
+
+export interface SoilTestingCentre {
+  id: string;
+  institutionType: "kvk" | "government_lab";
+  name: Record<LocaleCode, string>;
+  address: string;
+  taluka: string;
+  district: string;
+  state: string;
+  services: string[];
+  officialPortalUrl: string;
+  directionsUrl: string;
+  distanceKm: number | null;
+  distanceKind: "straight_line_km" | null;
+  hoursNote: string;
+  feeNote: string;
+  verificationNote: string;
+}
+
+export interface SoilCentresResponse {
+  centres: SoilTestingCentre[];
+  hasSavedPin: boolean;
+  officialShcPortal: string;
+  locationBasis: string;
+  samplingGuide: string[];
+  fieldId: string | null;
+  fieldName: string | null;
+}
+
 export interface AssistantTurnResponse {
   answer: string;
   languageDetected: string;
@@ -265,4 +333,6 @@ export interface AssistantTurnResponse {
     href: string;
   } | null;
   providerMode: "gemini" | "rule_based";
+  interactionMode?: AgentInteractionMode;
+  agentActions?: AgentAction[];
 }

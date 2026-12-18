@@ -206,27 +206,35 @@ export default function HomeScreen() {
           </Animated.View>
         )}
 
-        {/* Connected 4-Step Farming Journey Strip (Matched to Website) */}
+        {/* Connected 4-Step Farming Journey Grid (Strict 2x2 Layout) */}
         <Animated.View entering={enterAnim(90)} style={styles.journeyGrid}>
           {[
-            { step: "1", title: "Soil Report", route: "/soil" },
-            { step: "2", title: "Crop Comp...", route: "/crops" },
-            { step: "3", title: "Budget & Break-Even", route: "/budget" },
-            { step: "4", title: "Nearby Equipment", route: "/(tabs)/equipment" },
-          ].map((item) => (
-            <Pressable
-              key={item.step}
-              onPress={() => router.push(item.route as any)}
-              style={styles.journeyCard}
-            >
-              <View style={styles.journeyStepPill}>
-                <Text style={styles.journeyStepText}>{item.step}</Text>
-              </View>
-              <Text style={styles.journeyTitle} numberOfLines={1}>
-                {item.title}
-              </Text>
-              <ArrowRight size={14} color="#007A6E" />
-            </Pressable>
+            [
+              { step: "1", title: "Soil Report", route: "/soil" },
+              { step: "2", title: "Crop Compare", route: "/crops" },
+            ],
+            [
+              { step: "3", title: "Budget Plan", route: "/budget" },
+              { step: "4", title: "Rentals", route: "/(tabs)/equipment" },
+            ],
+          ].map((row, rowIdx) => (
+            <View key={rowIdx} style={styles.journeyRow}>
+              {row.map((item) => (
+                <Pressable
+                  key={item.step}
+                  onPress={() => router.push(item.route as any)}
+                  style={styles.journeyCard}
+                >
+                  <View style={styles.journeyStepPill}>
+                    <Text style={styles.journeyStepText}>{item.step}</Text>
+                  </View>
+                  <Text style={styles.journeyTitle} numberOfLines={2}>
+                    {item.title}
+                  </Text>
+                  <ArrowRight size={14} color="#007A6E" />
+                </Pressable>
+              ))}
+            </View>
           ))}
         </Animated.View>
 
@@ -598,15 +606,17 @@ const styles = StyleSheet.create({
   heroQuote: { fontSize: 12, fontStyle: "italic", color: "#334E68", lineHeight: 18 },
   accentBars: { flexDirection: "row", gap: 6, marginTop: 2 },
   barSeg: { height: 4, borderRadius: 4 },
-  journeyGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  journeyGrid: { gap: 8 },
+  journeyRow: { flexDirection: "row", gap: 8 },
   journeyCard: {
-    width: "48.8%",
+    flex: 1,
+    minWidth: 0,
     backgroundColor: "#FFFFFF",
     borderRadius: 12,
     borderWidth: 1,
     borderColor: "rgba(6, 39, 86, 0.09)",
     paddingHorizontal: 10,
-    paddingVertical: 10,
+    paddingVertical: 11,
     flexDirection: "row",
     alignItems: "center",
     gap: 6,

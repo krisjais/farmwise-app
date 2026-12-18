@@ -10,7 +10,7 @@ import {
   Text,
   View,
 } from "react-native";
-import { usePathname, useRouter } from "expo-router";
+import { useLocalSearchParams, usePathname, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   Calculator,
@@ -19,6 +19,7 @@ import {
   LayoutGrid,
   LogOut,
   Scale,
+  ShoppingBag,
   Sprout,
   Tractor,
   X,
@@ -42,12 +43,14 @@ const NAV_ITEMS = [
   { label: "Compare", route: "/crops", icon: Scale },
   { label: "Budget", route: "/budget", icon: Calculator },
   { label: "Rentals", route: "/(tabs)/equipment", icon: Tractor, hasBadge: true },
+  { label: "Buy & Sell", route: "/(tabs)/equipment?market=sell", icon: ShoppingBag },
   { label: "Activity", route: "/activity", icon: CalendarCheck },
 ] as const;
 
 export function SidebarDrawer({ visible, onClose, rentalCount = 3 }: SidebarDrawerProps) {
   const router = useRouter();
   const pathname = usePathname();
+  const params = useLocalSearchParams<{ market?: string }>();
   const insets = useSafeAreaInsets();
   const { locale, setLocale, clearSession } = useAppStore();
 
@@ -165,10 +168,13 @@ export function SidebarDrawer({ visible, onClose, rentalCount = 3 }: SidebarDraw
                 {NAV_ITEMS.map((item) => {
                   const Icon = item.icon;
                   const normPath = pathname === "/index" ? "/" : pathname;
-                  const normRoute = item.route.replace("/(tabs)", "") || "/";
-                  const isActive =
-                    normPath === normRoute ||
-                    (normRoute === "/farm" && (normPath === "/soil" || normPath === "/scanner"));
+                  const baseRoute = item.route.split("?")[0].replace("/(tabs)", "") || "/";
+                  const isSellItem = item.route.includes("market=sell");
+                  const inBuySell = params.market === "sell" || params.market === "buy";
+                  const isActive = isSellItem
+                    ? normPath === "/equipment" && inBuySell
+                    : (normPath === baseRoute && (baseRoute !== "/equipment" || !inBuySell)) ||
+                      (baseRoute === "/farm" && (normPath === "/soil" || normPath === "/scanner"));
                   return (
                     <Pressable
                       key={item.route}

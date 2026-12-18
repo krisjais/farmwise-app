@@ -44,7 +44,12 @@ export function MobileAppHeader({ rentalCount = 3 }: { rentalCount?: number }) {
             value={searchText}
             onChangeText={setSearchText}
             onSubmitEditing={() => {
-              if (searchText.toLowerCase().includes("rent") || searchText.toLowerCase().includes("tractor")) {
+              const q = searchText.toLowerCase();
+              if (q.includes("sell") || q.includes("bech")) {
+                router.push({ pathname: "/(tabs)/equipment", params: { market: "sell" } });
+              } else if (q.includes("buy") || q.includes("kharid") || q.includes("sale")) {
+                router.push({ pathname: "/(tabs)/equipment", params: { market: "buy" } });
+              } else if (q.includes("rent") || q.includes("tractor") || q.includes("pump")) {
                 router.push("/(tabs)/equipment");
               } else if (searchText.trim()) {
                 router.push("/(tabs)/moti");

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -6,6 +6,7 @@ import * as Location from "expo-location";
 import { rentalText } from "@/i18n/rentalText";
 import { farmwiseApi } from "@/services/api";
 import { useAppStore } from "@/stores/useAppStore";
+import { RentalFieldMap } from "@/components/RentalFieldMap";
 
 export default function FarmLocationScreen() {
   const { fieldId } = useLocalSearchParams<{ fieldId: string }>();
@@ -16,10 +17,25 @@ export default function FarmLocationScreen() {
   const [latitude, setLatitude] = useState("");
   const [longitude, setLongitude] = useState("");
   const [error, setError] = useState("");
+  const [search, setSearch] = useState("");
   const [busy, setBusy] = useState(false);
   const fields = useQuery({ queryKey: ["fields", user?.id], enabled: Boolean(user),
     queryFn: ({ signal }) => farmwiseApi.getFields(signal).then((response) => response.fields) });
   const field = fields.data?.find((item) => item.id === fieldId);
+  const villages = useQuery({ queryKey: ["farm-pin-villages", search], enabled: search.trim().length > 1,
+    queryFn: ({ signal }) => farmwiseApi.searchLocations(search, signal) });
+
+  useEffect(() => {
+    if (field && !latitude && !longitude) {
+      const baseLat = field.village?.centroid.lat ?? 19.88;
+      const baseLon = field.village?.centroid.lon ?? 75.34;
+      setLatitude(baseLat.toFixed(5));
+      setLongitude(baseLon.toFixed(5));
+    }
+  }, [field, latitude, longitude]);
+
+  const mapLat = Number.isFinite(Number(latitude)) && latitude.trim() ? Number(latitude) : (field?.village?.centroid.lat ?? 19.88);
+  const mapLon = Number.isFinite(Number(longitude)) && longitude.trim() ? Number(longitude) : (field?.village?.centroid.lon ?? 75.34);
 
   async function locate() {
     setBusy(true);
@@ -44,7 +60,12 @@ export default function FarmLocationScreen() {
     try {
       await farmwiseApi.updateField(field.id, { version: field.version, savePin: true, point: { lat, lon } });
       setActiveFieldId(field.id);
-      await Promise.all([queryClient.invalidateQueries({ queryKey: ["assets"] }), queryClient.invalidateQueries({ queryKey: ["fields"] })]);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["assets"] }),
+        queryClient.invalidateQueries({ queryKey: ["fields"] }),
+        queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
+        queryClient.invalidateQueries({ queryKey: ["sales"] }),
+      ]);
       router.replace("/(tabs)/equipment");
     } catch { setError(tr("failed")); void fields.refetch(); }
     finally { setBusy(false); }
@@ -54,12 +75,29 @@ export default function FarmLocationScreen() {
     <Text accessibilityRole="header" style={styles.title}>{tr("setFarm")}</Text>
     {field && <Text style={styles.text}>{field.name}</Text>}
     <Text style={styles.text}>{tr("pinEditorHelp")}</Text>
+    <Text accessibilityRole="header" style={styles.text}>Tap map, use GPS, or enter coordinates</Text>
     {fields.isLoading && <ActivityIndicator color="#007A6E" />}
+    <RentalFieldMap
+      origin={[mapLon, mapLat]}
+      pinCoords={[mapLon, mapLat]}
+      defaultLayer="satellite"
+      label="Tap anywhere on map to place farm pin"
+      recenterLabel={tr("center")}
+      onMapPress={([nextLon, nextLat]) => {
+        setLatitude(String(nextLat));
+        setLongitude(String(nextLon));
+      }}
+    />
     <TextInput accessibilityLabel={tr("latitude")} placeholder={tr("latitude")} value={latitude} onChangeText={setLatitude} style={styles.input} />
     <TextInput accessibilityLabel={tr("longitude")} placeholder={tr("longitude")} value={longitude} onChangeText={setLongitude} style={styles.input} />
     <Pressable accessibilityRole="button" style={styles.secondary} disabled={busy} onPress={() => void locate()}><Text style={styles.text}>{tr("useGps")}</Text></Pressable>
+    <Text style={styles.text}>Search village or PIN code</Text>
+    <TextInput accessibilityLabel="Search village or PIN code" placeholder="Village, taluka, district or PIN" value={search} onChangeText={setSearch} style={styles.input} />
+    {villages.data?.villages.map((village) => <Pressable key={village.villageCode} accessibilityRole="button" style={styles.secondary} onPress={() => {
+      setLatitude(String(village.centroid.lat)); setLongitude(String(village.centroid.lon)); setSearch(village.nameEn);
+    }}><Text style={styles.text}>{village.nameEn} · {village.talukaNameEn}, {village.districtNameEn}</Text><Text style={styles.text}>Approximate village centre. Tap map above to adjust pin to your field.</Text></Pressable>)}
     <Pressable accessibilityRole="button" style={[styles.button, (busy || !field) && styles.disabled]} disabled={busy || !field} onPress={() => void save()}><Text style={styles.buttonLabel}>{tr("save")}</Text></Pressable>
-    <Pressable accessibilityRole="button" style={styles.secondary} onPress={() => router.replace("/(tabs)/equipment")}><Text style={styles.text}>{tr("close")}</Text></Pressable>
+    <Pressable accessibilityRole="button" style={styles.secondary} onPress={() => router.back()}><Text style={styles.text}>{tr("close")}</Text></Pressable>
     {(error || (fields.isFetched && !field)) && <Text accessibilityRole="alert" style={styles.error}>{error || tr("failed")}</Text>}
   </ScrollView>;
 }
