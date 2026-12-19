@@ -132,7 +132,7 @@ export const farmwiseApi = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  demoLogin: (userId: "u_meera" | "u_suresh" | "u_kiran" | "u_reviewer" | "u_admin" = "u_meera") =>
+  demoLogin: (userId: "u_meera" | "u_suresh" | "u_kiran" | "u_bidkin_owner" | "u_reviewer" | "u_admin" = "u_meera") =>
     request<{ user: SessionUser }>("/auth/demo-login", {
       method: "POST",
       body: JSON.stringify({ userId }),
